@@ -109,10 +109,14 @@ const createStationsDataset = async (stations: IWeatherStation[]) => {
   if (itemCountResult.success && itemCountResult.values === stations.length) return;
 
   // Otherwise, delete any existing cases before recreating the list from scratch.
-  await codapInterface.sendRequest({
+  const deleteRequest = await codapInterface.sendRequest({
     action: "delete",
     resource: `dataContext[${kStationsDatasetName}].allCases`
-  });
+  }) as IResult;
+  if (!deleteRequest.success) {
+    console.warn(`Failed to remove existing stations from the ${kStationsDatasetName} dataset.`);
+  }
+
   await createItems(kStationsDatasetName, stations);
 };
 
