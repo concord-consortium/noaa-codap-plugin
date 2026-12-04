@@ -13,7 +13,9 @@ jobs:
         run: npm ci
       - name: npm run build
         run: npm run build
-      - uses: cypress-io/github-action@v4
+      - name: Run Jest tests
+        run: npm test -- --ci
+      - uses: cypress-io/github-action@v7
         with:
           start: npm start
           wait-on: 'http://localhost:8080'

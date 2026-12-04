@@ -1,5 +1,5 @@
 
-import { IResult, codapInterface, getDataContext, createItems,
+import { IResult, codapInterface, getDataContext, createItems, getItemCount,
   IDimensions, getCaseBySearch, getAllItems, getCaseByFormulaSearch,
   createDataContext, createNewCollection} from "@concord-consortium/codap-plugin-api";
 import { IWeatherStation, ILatLong, IMapComponent } from "../types";
@@ -104,8 +104,20 @@ const createStationsDataset = async (stations: IWeatherStation[]) => {
     return;
   }
 
-  result = await createItems(kStationsDatasetName, stations);
-  return result;
+  // If the dataset already has the correct number of items, assume they're accurate and do nothing else.
+  const itemCountResult = await getItemCount(kStationsDatasetName);
+  if (itemCountResult.success && itemCountResult.values === stations.length) return;
+
+  // Otherwise, delete any existing cases before recreating the list from scratch.
+  const deleteRequest = await codapInterface.sendRequest({
+    action: "delete",
+    resource: `dataContext[${kStationsDatasetName}].allCases`
+  }) as IResult;
+  if (!deleteRequest.success) {
+    console.warn(`Failed to remove existing stations from the ${kStationsDatasetName} dataset.`);
+  }
+
+  await createItems(kStationsDatasetName, stations);
 };
 
 const addNotificationHandler = (action: string, resource: string, handler: (req: any)=>Promise<void>) => {
