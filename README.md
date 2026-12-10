@@ -96,3 +96,63 @@ helpful background.
 ## Deployment
 
 S3 deployment is handled by GitHub Actions using OIDC for AWS authentication. See [deploy-setup.md in starter-projects](https://github.com/concord-consortium/starter-projects/blob/main/doc/deploy-setup.md) for how the AWS side is set up, and [docs/deploy.md](docs/deploy.md) for how deploys work in this repo.
+
+### Releasing a new version
+
+CODAP doesn't load this plugin from models-resources. It loads `/codap-resources/plugins/noaa-codap-plugin/index.html`, relative to the CODAP host. The CODAP hosts serve that path from the separate `codap-resources` bucket, so the plugin has the same origin as CODAP. A release therefore has two parts: publishing the build from this repo, then copying it to codap-resources by hand.
+
+1. Open a release PR that bumps the version. On a new branch, run `npm version X.Y.Z --no-git-tag-version`, which updates `package.json` and `package-lock.json`, and set `kVersion` in `src/components/App.tsx` to match. Merge the PR into `main` after review and CI pass.
+
+2. Tag the merge commit and push the tag:
+
+   ```
+   git tag -a vX.Y.Z -m "Version vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+   CI deploys the build to `https://models-resources.concord.org/noaa-codap-plugin/version/vX.Y.Z/`.
+
+3. Test that build in CODAP. With `di-override`, CODAP loads any plugin whose URL contains `noaa-codap-plugin` from the `di` URL instead, both from the Plugins menu and in saved documents:
+
+   ```
+   https://codap.concord.org/app/?di-override=noaa-codap-plugin&di=https://models-resources.concord.org/noaa-codap-plugin/version/vX.Y.Z/index.html
+   ```
+
+   CODAP shows the plugin's version on the left of its title bar.
+
+4. Run the Release workflow (Actions → Release → Run workflow) with the tag, including the `v`. It copies the version's `index-top.html` to the top-level `index.html`, so that https://models-resources.concord.org/noaa-codap-plugin/ serves the new version. This doesn't change what CODAP loads.
+
+5. Create a GitHub release for the tag, named like the earlier ones, e.g. "Version X.Y.Z - Released December 9, 2026".
+
+6. Copy the build to codap-resources. You'll need your own AWS credentials, with write access to `codap-resources` and permission to create CloudFront invalidations. The repo's deploy role can only write to models-resources.
+
+   Copy from the versioned folder, not the top level. The versioned `index.html` uses relative paths, but `index-top.html` refers to files under `version/vX.Y.Z/`.
+
+   ```
+   SRC=s3://models-resources/noaa-codap-plugin/version/vX.Y.Z/
+   DEST=s3://codap-resources/plugins/noaa-codap-plugin/
+   aws s3 sync $SRC $DEST --acl public-read --size-only --exclude "index-top.html" --dryrun
+   aws s3 sync $SRC $DEST --acl public-read --size-only --exclude "index-top.html"
+   aws s3 cp ${SRC}index.html ${DEST}index.html --acl public-read \
+     --cache-control "no-cache" --content-type text/html --metadata-directive REPLACE
+   ```
+
+   Copy `index.html` explicitly. It's usually the same size from one version to the next, so `--size-only` skips it even though it refers to a new bundle. `no-cache` makes browsers check for a new version each time they load it.
+
+7. Invalidate the plugin's path on the three CloudFront distributions that serve codap-resources:
+
+   ```
+   for d in E1RS9TZVZBEEEC E7WVRGISCR2VR E26XOJN7T3CJO; do
+     aws cloudfront create-invalidation --distribution-id $d --paths "/plugins/noaa-codap-plugin/*"
+   done
+   ```
+
+   Use `/plugins/...`, not `/codap-resources/plugins/...`. The CODAP hosts strip the `/codap-resources` prefix before caching, so an invalidation that includes it matches nothing and still reports success.
+
+   When the invalidations complete, check that `https://codap.concord.org/codap-resources/plugins/noaa-codap-plugin/index.html` and the same path on codap3.concord.org refer to the new bundle.
+
+8. In CODAP (https://codap.concord.org/app/), open Plugins → Getting Data → NOAA Weather and check that the title bar shows the new version.
+
+To roll back, copy the previous version's `index.html` as in step 6, then invalidate again as in step 7. The previous version's bundle is still in codap-resources, because the sync doesn't delete anything.
+
+The `/codap-resources` skill in the CODAP repo describes the bucket and its CloudFront distributions in more detail.
